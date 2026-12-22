@@ -42,7 +42,7 @@
   pre .c { color: #7d8da8; }
   pre .k { color: #7cc4ff; }
   pre .g { color: #9be29b; }
-  img.chart { width: 100%; max-height: 50mm; object-fit: contain; border: 1px solid #d0d5dd; border-radius: 10px; margin: 1.5mm 0 2.5mm; }
+  img.chart { width: 100%; max-height: 40mm; object-fit: contain; border: 1px solid #d0d5dd; border-radius: 10px; margin: 1.5mm 0 2.5mm; }
   .tag { display: inline-block; background: #e8f0ff; color: #1664ff; border-radius: 99px; padding: 0.8mm 3mm; font-size: 8.5pt; font-weight: 700; margin-right: 1.5mm; }
   .tag.g { background: #e7f8ef; color: #0e8a4f; }
   .tag.o { background: #fff3e0; color: #b54708; }
@@ -54,7 +54,7 @@
   .kv .k { width: 27mm; color: #667085; flex: none; }
   .compact h2 { font-size: 13.5pt; margin-bottom: 1.8mm; padding-bottom: 1.2mm; }
   .compact .card { padding: 3mm 4mm; }
-  .compact .card p { font-size: 8pt; margin: 0; }
+  .compact .card p { font-size: 7.7pt; margin: 0; }
   .compact .card h4 { font-size: 10pt; margin-bottom: 1mm; }
   .compact .note { font-size: 8.2pt; }
 </style>
@@ -64,7 +64,7 @@
 <!-- ================= Page 1 ================= -->
 <section class="page">
   <div class="kicker">PORTFOLIO · AI OPERATOR KERNEL · 2026-12</div>
-  <h1>Triton 算子作品集<br><span>RMSNorm · Softmax · RoPE · SwiGLU</span></h1>
+  <h1>Triton 算子作品集<br><span>RMSNorm · Softmax · RoPE · SwiGLU · FlashAttention-2</span></h1>
   <div class="sub">Transformer 高频算子的单 pass / 寄存器内归约实现、数值对齐与性能分析</div>
   <div class="meta">
     <div>张鸿鑫（欧西） · 独立完成</div>
@@ -74,21 +74,21 @@
 
   <div class="hero">
     <div class="small">一句话</div>
-    <div class="big">用 <em>Triton</em> 手写 4 个 LLM 高频算子，<br>在无 GPU 的 4 vCPU 虚机上完成 <em>14/14</em> 组数值对齐，<br>并给出 CPU 实测带宽与 GPU 基准脚本。</div>
+    <div class="big">用 <em>Triton</em> 手写 7 个 LLM 高频算子，<br>在无 GPU 的 4 vCPU 虚机上完成 <em>21/21</em> 组数值对齐，<br>并给出 CPU 实测带宽与 GPU 基准脚本。</div>
     <div class="small">代码、测试与全部原始数据均在公开仓库，可一条命令复跑。</div>
   </div>
 
   <div class="stats">
-    <div class="stat"><div class="n">4 个</div><div class="l">Triton kernel：RMSNorm / Softmax / RoPE / SwiGLU</div></div>
-    <div class="stat"><div class="n">14 / 14</div><div class="l">数值对齐用例通过（vs PyTorch 参考实现）</div></div>
+    <div class="stat"><div class="n">7 个</div><div class="l">Triton kernel：基础 4 算子 + Add+RMSNorm / INT8 Dequant / FlashAttention-2</div></div>
+    <div class="stat"><div class="n">21 / 21</div><div class="l">数值对齐用例通过（vs PyTorch 参考实现）</div></div>
     <div class="stat"><div class="n">24.1 GB/s</div><div class="l">CPU OpenMP 对照实现峰值有效带宽（4 vCPU）</div></div>
     <div class="stat"><div class="n">0 → 1</div><div class="l">从零自拟题目、实现、验证、基准全流程</div></div>
   </div>
 
   <div class="card blue">
     <h4>这个作品集回答三个问题</h4>
-    <p><b>1. 会不会写 kernel？</b> 4 个算子的 Triton 源码在 <span class="mono">kernels/triton_ops.py</span>，覆盖行归约、掩码、非 2 次幂维度、fp16 输入 / fp32 累加、多维布局（RoPE 3D/4D）。</p>
-    <p><b>2. 数值对不对？</b> 逐元素对照 PyTorch 参考实现，14 组全部通过；最大绝对误差 ≤ 9.54e-7（fp32）。</p>
+    <p><b>1. 会不会写 kernel？</b> 7 个算子的 Triton 源码在 <span class="mono">kernels/triton_ops.py</span>，覆盖行归约、掩码、非 2 次幂维度、fp16/fp32 累加、多维布局、量化反量化与分块 online-softmax 注意力。</p>
+    <p><b>2. 数值对不对？</b> 逐元素对照 PyTorch 参考实现，21 组全部通过；最大绝对误差 ≤ 9.54e-7（fp32），FlashAttention ≤ 3.58e-7。</p>
     <p><b>3. 知不知道快在哪？</b> 按 memory-bound 模型估算并实测有效带宽；CPU 侧用 C++17+OpenMP 写了同语义对照 kernel，GPU 侧基准脚本已就绪。</p>
   </div>
 
@@ -111,6 +111,9 @@
     <tr><td><b>Softmax</b></td><td>每行 1 program</td><td><span class="mono">max</span> 减除保证数值稳定；单次读、单次写；测试覆盖 <span class="mono">logits×50</span> 的极端值域。</td></tr>
     <tr><td><b>RoPE</b></td><td><span class="mono">grid=(B·T·H, cdiv(D/2,128))</span></td><td>half-split 布局，一次读 x0/x1、一次写回；支持 <span class="mono">[T,H,D]</span> 与 <span class="mono">[B,T,H,D]</span>；D=96 掩码测试验证非 2 次幂 head_dim。</td></tr>
     <tr><td><b>SwiGLU</b></td><td>展平 1D，<span class="mono">BLOCK=1024</span></td><td><span class="mono">silu(gate)·up</span> 融合成一个 elementwise kernel，省去 silu 中间张量的读写。</td></tr>
+    <tr><td><b>Fused Add+RMSNorm</b></td><td>每行 1 program</td><td><span class="mono">x + residual</span> 与 RMSNorm 融合为单次读，省一次残差结果的 HBM 往返（读 4B 写 2B / 元素）。</td></tr>
+    <tr><td><b>INT8 Dequant</b></td><td>每行 1 program</td><td>per-token scale，INT8→FP16（读 1B + 写 2B），服务量化推理权重/激活反量化。</td></tr>
+    <tr><td><b>FlashAttention-2 前向</b></td><td><span class="mono">grid=(cdiv(T,BM), B·H)</span></td><td>分块 + online softmax（m_i / l_i / acc 留寄存器），causal/non-causal 均可，不落 T×T 注意力矩阵；支持任意 T 与非 2 次幂序列长度。</td></tr>
   </table>
 
   <h3>核心代码 · RMSNorm（Triton）</h3>
@@ -126,28 +129,15 @@
     y = x * rstd * w
     tl.store(y_ptr + row * n_cols + cols, y.to(y_ptr.dtype.element_ty), mask=mask)</pre>
 
-  <h3>核心代码 · SwiGLU（Triton，融合成单 pass）</h3>
-<pre><span class="c">@triton.jit</span>
-<span class="k">def</span> _swiglu_kernel(gate_ptr, up_ptr, out_ptr, n_elements, BLOCK: tl.constexpr):
-    pid = tl.program_id(0)
-    offs = pid * BLOCK + tl.arange(0, BLOCK)
-    mask = offs &lt; n_elements
-    g = tl.load(gate_ptr + offs, mask=mask, other=0.0).to(tl.float32)
-    u = tl.load(up_ptr + offs, mask=mask, other=0.0).to(tl.float32)
-    silu = g * tl.sigmoid(g)
-    tl.store(out_ptr + offs, (silu * u).to(out_ptr.dtype.element_ty), mask=mask)</pre>
-
-  <h3>工程细节</h3>
-  <div class="two">
-    <div class="card green">
-      <h4>数值稳定</h4>
-      <p class="note">Softmax 先减行最大值；RMSNorm 对平方和、Softmax 对 exp 和均用 fp32 累加；所有 kernel 输出按目标 dtype 显式回转，避免隐式提升带来的额外带宽。</p>
-    </div>
-    <div class="card green">
-      <h4>可验证</h4>
-      <p class="note"><span class="mono">tests/test_correctness.py</span> 对每个用例同时输出最大绝对误差与相对误差、PASS/FAIL，并写出 <span class="mono">results/correctness.json</span>，可被 CI 直接消费。</p>
-    </div>
-  </div>
+  <h3>FlashAttention-2 核心循环（Triton，在线 softmax）</h3>
+<pre><span class="k">for</span> start_n <span class="k">in</span> range(0, hi, BLOCK_N):          <span class="c"># 分块遍历 K/V，不落 T×T 矩阵</span>
+    qk = tl.dot(q, tl.trans(k)) * sm_scale
+    qk = tl.where(offs_m[:, None] &gt;= n_idx[None, :], qk, -float("inf"))  <span class="c"># causal</span>
+    m_new = tl.maximum(m_i, tl.max(qk, axis=1))
+    alpha = tl.exp(m_i - m_new);  p = tl.exp(qk - m_new[:, None])
+    l_i = l_i * alpha + tl.sum(p, axis=1)
+    acc = acc * alpha[:, None] + tl.dot(p.to(v.dtype), v)
+o = acc / l_i[:, None]</pre>
 
   <div class="foot"><span>张鸿鑫 · Triton 算子作品集 · 2026-12</span><span>2 / 4</span></div>
 </section>
@@ -155,18 +145,19 @@
 <!-- ================= Page 3 ================= -->
 <section class="page compact">
   <h2><b>02</b> 数值对齐结果（实测）</h2>
-  <p class="note">运行：<span class="mono">TRITON_INTERPRET=1 python3 tests/test_correctness.py</span> · Triton 3.9.0 / PyTorch 2.15.0+cpu · AMD EPYC 9Y24 4 vCPU · 2026-12-22</p>
+  <p class="note">运行：<span class="mono">TRITON_INTERPRET=1 python3 tests/test_correctness.py</span> · Triton 3.9.0 / PyTorch 2.15.0+cpu · 4 vCPU · 2026-12-22</p>
   <table>
     <tr><th>算子</th><th>形状 / dtype</th><th>最大绝对误差</th><th>最大相对误差</th><th>结果</th></tr>
-    <tr><td>RMSNorm</td><td>(1,128) (4,512) (3,4096) fp32</td><td>0 ~ 0</td><td>0</td><td><span class="tag g">PASS</span></td></tr>
-    <tr><td>RMSNorm</td><td>(7,1536) fp32（非 2 次幂列）</td><td>9.54e-7</td><td>9.10e-8</td><td><span class="tag g">PASS</span></td></tr>
-    <tr><td>RMSNorm</td><td>(4,1024) fp16</td><td>0</td><td>0</td><td><span class="tag g">PASS</span></td></tr>
-    <tr><td>Softmax</td><td>(1,128) (5,1024) (3,4096) fp32</td><td>≤ 7.45e-9</td><td>≤ 1.22e-7</td><td><span class="tag g">PASS</span></td></tr>
-    <tr><td>Softmax</td><td>(8,1024) fp32 · logits×50 稳定性</td><td>1.19e-7</td><td>1.19e-7</td><td><span class="tag g">PASS</span></td></tr>
+    <tr><td>RMSNorm</td><td>(1,128)(4,512)(3,4096) fp32</td><td>0</td><td>0</td><td><span class="tag g">PASS</span></td></tr>
+    <tr><td>RMSNorm</td><td>(7,1536) fp32 + (4,1024) fp16</td><td>≤ 9.54e-7</td><td>≤ 9.10e-8</td><td><span class="tag g">PASS</span></td></tr>
+    <tr><td>Softmax</td><td>(1,128)(5,1024)(3,4096) fp32 + logits×50</td><td>≤ 1.19e-7</td><td>≤ 1.22e-7</td><td><span class="tag g">PASS</span></td></tr>
     <tr><td>RoPE</td><td>[32,4,64] / [2,16,4,64] / [16,2,96] fp32</td><td>0</td><td>0</td><td><span class="tag g">PASS</span></td></tr>
     <tr><td>SwiGLU</td><td>(16,64) (33,1000) fp32</td><td>≤ 9.54e-7</td><td>≤ 1.16e-7</td><td><span class="tag g">PASS</span></td></tr>
+    <tr><td>Fused Add+RMSNorm</td><td>(4,512) (7,1536) fp32</td><td>≤ 9.54e-7</td><td>≤ 1.30e-7</td><td><span class="tag g">PASS</span></td></tr>
+    <tr><td>INT8 Dequant</td><td>(4,512)(5,1536) int8→fp16 per-token</td><td>0</td><td>0</td><td><span class="tag g">PASS</span></td></tr>
+    <tr><td>FlashAttention-2</td><td>[1,2,48,32] causal / [1,2,32,32] non-causal / [2,1,20,16] fp32</td><td>≤ 3.58e-7</td><td>≤ 3.82e-7</td><td><span class="tag g">PASS</span></td></tr>
   </table>
-  <p class="note">容差：fp32 atol=1e-5 / rtol=1e-4；fp16 RMSNorm atol=rtol=3e-3。合计 14/14 全部通过。</p>
+  <p class="note">容差：fp32 atol=1e-5 / rtol=1e-4；fp16 RMSNorm atol=rtol=3e-3；INT8 对齐 FP16 精确一致。合计 21/21 全部通过。</p>
 
   <h2 style="margin-top:5mm"><b>03</b> 性能分析：CPU 对照实测与 GPU 脚本</h2>
   <img class="chart" src="../results/bench_cpu.png" alt="CPU benchmark chart">
@@ -186,7 +177,7 @@
     </div>
     <div class="card blue">
       <h4>GPU 基准（脚本就绪，未跑）</h4>
-      <p class="note"><span class="mono">bench/bench_gpu.py</span> 已覆盖 fp16 四算子，do_bench 对照 PyTorch eager，输出耗时与 GB/s 到 <span class="mono">results/gpu_bench.json</span>；T4/A100/4090 可直接跑（本机无卡未跑）。</p>
+      <p class="note"><span class="mono">bench_gpu.py</span> 覆盖 7 算子 fp16 基准 + <span class="mono">colab_gpu_bench.ipynb</span> T4 一键跑；do_bench 对照 PyTorch eager，输出 GB/s 与 TFLOPS 到 <span class="mono">results/gpu_bench.json</span>（本机无卡未跑）。</p>
     </div>
   </div>
 
@@ -205,7 +196,7 @@ pip install torch triton
 
 <span class="c"># 1) 数值对齐（无 GPU 用解释器模式）</span>
 TRITON_INTERPRET=1 python3 tests/test_correctness.py
-<span class="c"># -> 14/14 passed，写 results/correctness.json</span>
+<span class="c"># -> 21/21 passed，写 results/correctness.json</span>
 
 <span class="c"># 2) CPU 对照基准</span>
 g++ -O3 -march=native -fopenmp -std=c++17 \
@@ -213,14 +204,14 @@ g++ -O3 -march=native -fopenmp -std=c++17 \
 OMP_NUM_THREADS=4 bench/cpu_kernels results/cpp_cpu_bench.json
 python3 bench/bench_torch_cpu.py
 
-<span class="c"># 3) GPU 基准（需 NVIDIA GPU）</span>
+<span class="c"># 3) GPU 基准（需 NVIDIA GPU；或用 Colab notebook）</span>
 python3 bench/bench_gpu.py</pre>
     </div>
     <div>
       <h3>仓库清单</h3>
-      <div class="kv"><div class="k">kernels/</div><div>Triton 算子源码（4 个 kernel + wrapper）</div></div>
-      <div class="kv"><div class="k">tests/</div><div>数值对齐测试（14 用例）</div></div>
-      <div class="kv"><div class="k">bench/</div><div>CPU C++/OpenMP 对照、PyTorch 基线、GPU 基准脚本</div></div>
+      <div class="kv"><div class="k">kernels/</div><div>Triton 算子源码（7 个 kernel + wrapper）</div></div>
+      <div class="kv"><div class="k">tests/</div><div>数值对齐测试（21 用例）</div></div>
+      <div class="kv"><div class="k">bench/</div><div>CPU C++/OpenMP 对照、GPU 基准脚本、Colab T4 notebook</div></div>
       <div class="kv"><div class="k">results/</div><div>correctness.json、cpp/torch CPU 基准 JSON、图表</div></div>
       <div class="kv"><div class="k">docs/</div><div>本作品集 PDF 与 HTML 源</div></div>
       <h3>运行环境</h3>
@@ -231,7 +222,7 @@ python3 bench/bench_gpu.py</pre>
   <h3>我已核验 &amp; 未核验</h3>
   <table>
     <tr><th style="width:28%">项目</th><th>状态</th></tr>
-    <tr><td>4 个 Triton kernel 数值正确性</td><td><span class="tag g">已核验</span> 14/14 通过；原始误差记录在 results/correctness.json</td></tr>
+    <tr><td>7 个 Triton kernel 数值正确性</td><td><span class="tag g">已核验</span> 21/21 通过；原始误差记录在 results/correctness.json</td></tr>
     <tr><td>CPU OpenMP 对照性能</td><td><span class="tag g">已实测</span> 4 vCPU 实测 24.1 / 6.1 / 10.5 GB/s；原始数据在 results/cpp_cpu_bench.json</td></tr>
     <tr><td>GPU 上的 Triton 实测性能</td><td><span class="tag o">未跑</span> 本机无 GPU；bench_gpu.py 已就绪，结果待补</td></tr>
     <tr><td>企业级算子项目 / 从业年限</td><td><span class="tag o">不适用</span> 本人无企业 GPU 算子研发经历，不宣称相关年限</td></tr>
@@ -239,8 +230,8 @@ python3 bench/bench_gpu.py</pre>
 
   <h3>下一步计划</h3>
   <ul>
-    <li>在租用 GPU（T4 / A100）上运行 <span class="mono">bench_gpu.py</span>，补上真实 GPU 耗时与带宽数据；</li>
-    <li>增加 FlashAttention-2 前向、INT8 反量化、融合残差 + RMSNorm 等更复杂 kernel；</li>
+    <li>在 GPU（T4 / A100 或 Colab T4）上运行 <span class="mono">bench_gpu.py</span>，补上真实 GPU 耗时、带宽与 TFLOPS 数据；</li>
+    <li>增加 FlashAttention 反向、KV Cache PagedAttention 等更复杂 kernel；</li>
     <li>为每个 kernel 写 Triton autotune 配置（BLOCK / num_warps / num_stages）并做消融对比。</li>
   </ul>
 

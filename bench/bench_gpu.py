@@ -14,7 +14,8 @@ import triton.language as tl
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from kernels.triton_ops import rmsnorm, softmax, apply_rope, swiglu  # noqa: E402
+from kernels.triton_ops import (rmsnorm, softmax, apply_rope, swiglu,  # noqa: E402
+                               fused_add_rmsnorm, dequant_int8, flash_attn_forward)
 
 
 def bench(fn, warmup=25, rep=100):
@@ -80,6 +81,44 @@ def main():
         mt = bench(lambda: swiglu(g, u))
         mp = bench(lambda: torch.nn.functional.silu(g.float()) * u.float())
         add("swiglu", shape, "fp16", 6.0, mt, mp)
+
+
+    # ---- Fused add + RMSNorm
+    for shape in [(4096, 4096), (8192, 4096)]:
+        x = torch.randn(*shape, device="cuda", dtype=torch.float16)
+        r = torch.randn(*shape, device="cuda", dtype=torch.float16)
+        w = torch.randn(shape[-1], device="cuda", dtype=torch.float16)
+        mt = bench(lambda: fused_add_rmsnorm(x, r, w))
+        def torch_add_rms():
+            h = (x.float() + r.float())
+            return (h * torch.rsqrt(h.pow(2).mean(-1, keepdim=True) + 1e-6) * w.float()).to(x.dtype)
+        mp = bench(torch_add_rms)
+        add("add_rmsnorm", shape, "fp16", 6.0, mt, mp)
+
+    # ---- INT8 per-token dequant -> fp16
+    for shape in [(4096, 4096), (8192, 4096)]:
+        xi = torch.randint(-128, 127, shape, device="cuda", dtype=torch.int8)
+        sc = torch.rand(shape[0], device="cuda")
+        mt = bench(lambda: dequant_int8(xi, sc))
+        mp = bench(lambda: (xi.float() * sc[:, None]).to(torch.float16))
+        add("dequant_i8", shape, "int8->fp16", 3.0, mt, mp)
+
+    # ---- FlashAttention-2 forward (fp16)
+    from torch.nn.functional import scaled_dot_product_attention
+    B, H, T, D = 1, 32, 2048, 128
+    q = torch.randn(B, H, T, D, device="cuda", dtype=torch.float16)
+    k = torch.randn(B, H, T, D, device="cuda", dtype=torch.float16)
+    v = torch.randn(B, H, T, D, device="cuda", dtype=torch.float16)
+    mt = bench(lambda: flash_attn_forward(q, k, v, causal=True, block_m=64, block_n=64), warmup=10, rep=50)
+    mp = bench(lambda: scaled_dot_product_attention(q, k, v, is_causal=True), warmup=10, rep=50)
+    flops = 4.0 * B * H * T * T * D * 0.5  # causal: half of full
+    tflops = flops / (mt * 1e9)
+    cases.append({"op": "flash_attn_fwd", "shape": [B, H, T, D], "dtype": "fp16",
+                  "triton_ms": round(mt, 4), "torch_ms": round(mp, 4),
+                  "speedup": round(mp / mt, 3), "triton_eff_gbps": round(tflops, 1),
+                  "note": "causal; triton_eff_gbps column = achieved TFLOPS"})
+    print(f"flash_attn_fwd {B}x{H}x{T}x{D} fp16 causal triton={mt:.4f} ms torch={mp:.4f} ms "
+          f"x{mp/mt:.2f}  {tflops:.1f} TFLOPS")
 
     out = {"gpu": name, "cases": cases}
     path = os.path.join(ROOT, "results", "gpu_bench.json")

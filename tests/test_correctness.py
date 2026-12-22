@@ -22,7 +22,8 @@ if not _has_cuda:
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from kernels.triton_ops import rmsnorm, softmax, apply_rope, swiglu  # noqa: E402
+from kernels.triton_ops import (rmsnorm, softmax, apply_rope, swiglu,  # noqa: E402
+                               fused_add_rmsnorm, dequant_int8, flash_attn_forward)
 
 torch.manual_seed(0)
 RESULTS = []
@@ -109,6 +110,36 @@ def main():
         u = torch.randn(*shape)
         ref = torch.nn.functional.silu(g) * u
         record("swiglu", shape, "float32", ref, swiglu(g, u))
+
+    # ---- Fused Add + RMSNorm
+    for shape in [(4, 512), (7, 1536)]:
+        x = torch.randn(*shape)
+        r = torch.randn(*shape)
+        w = torch.randn(shape[-1])
+        ref = torch_rmsnorm(x + r, w)
+        record("add_rmsnorm", shape, "float32", ref, fused_add_rmsnorm(x, r, w), note="fused residual+rmsnorm")
+
+    # ---- INT8 per-token dequant
+    for shape in [(4, 512), (5, 1536)]:
+        xi = torch.randint(-128, 127, shape, dtype=torch.int8)
+        sc = torch.rand(shape[0]) * 0.05 + 0.01
+        ref = (xi.float() * sc[:, None]).to(torch.float16)
+        out = dequant_int8(xi, sc)
+        record("dequant_i8", shape, "int8->fp16", ref, out, atol=0, rtol=0)
+
+    # ---- FlashAttention-2 forward
+    torch.manual_seed(7)
+    for desc, (B, H, T, D, causal) in [
+        ("B1 H2 T48 D32 causal", (1, 2, 48, 32, True)),
+        ("B1 H2 T32 D32 non-causal", (1, 2, 32, 32, False)),
+        ("B2 H1 T20 D16 causal", (2, 1, 20, 16, True)),
+    ]:
+        q = torch.randn(B, H, T, D)
+        k = torch.randn(B, H, T, D)
+        v = torch.randn(B, H, T, D)
+        out = flash_attn_forward(q, k, v, causal=causal, block_m=16, block_n=16)
+        ref = torch.nn.functional.scaled_dot_product_attention(q, k, v, is_causal=causal)
+        record("flash_attn", (B, H, T, D), "float32", ref, out, note=desc)
 
     elapsed = round(time.time() - t0, 2)
     passed = sum(r["passed"] for r in RESULTS)
