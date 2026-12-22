@@ -1,0 +1,9 @@
+{
+  "threads": 4,
+  "compiler": "g++ -O3 -march=native -fopenmp",
+  "cases": [
+    {"op": "rmsnorm", "elems": 16777216, "median_ms": 5.579, "min_ms": 4.815, "eff_gbps": 24.1},
+    {"op": "softmax", "elems": 16777216, "median_ms": 22.104, "min_ms": 19.106, "eff_gbps": 6.1},
+    {"op": "swiglu", "elems": 16777216, "median_ms": 19.152, "min_ms": 17.496, "eff_gbps": 10.5}
+  ]
+}
