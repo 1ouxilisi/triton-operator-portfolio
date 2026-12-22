@@ -74,27 +74,27 @@
 
   <div class="hero">
     <div class="small">一句话</div>
-    <div class="big">用 <em>Triton</em> 手写 7 个 LLM 高频算子，<br>在无 GPU 的 4 vCPU 虚机上完成 <em>21/21</em> 组数值对齐，<br>并给出 CPU 实测带宽与 GPU 基准脚本。</div>
+    <div class="big">用 <em>Triton</em> 手写 7 个 LLM 高频算子，<br>在 RTX 5060 Laptop GPU 上真实编译通过 <em>21/21</em> 组数值对齐，<br>7 算子 GPU 实测加速比最高 <em>9.51×</em>，原始数据可复跑。</div>
     <div class="small">代码、测试与全部原始数据均在公开仓库，可一条命令复跑。</div>
   </div>
 
   <div class="stats">
     <div class="stat"><div class="n">7 个</div><div class="l">Triton kernel：基础 4 算子 + Add+RMSNorm / INT8 Dequant / FlashAttention-2</div></div>
     <div class="stat"><div class="n">21 / 21</div><div class="l">数值对齐用例通过（vs PyTorch 参考实现）</div></div>
-    <div class="stat"><div class="n">24.1 GB/s</div><div class="l">CPU OpenMP 对照实现峰值有效带宽（4 vCPU）</div></div>
+    <div class="stat"><div class="n">268.6 GB/s</div><div class="l">RTX 5060 Laptop GPU 实测峰值有效带宽（fp16）</div></div>
     <div class="stat"><div class="n">0 → 1</div><div class="l">从零自拟题目、实现、验证、基准全流程</div></div>
   </div>
 
   <div class="card blue">
     <h4>这个作品集回答三个问题</h4>
     <p><b>1. 会不会写 kernel？</b> 7 个算子的 Triton 源码在 <span class="mono">kernels/triton_ops.py</span>，覆盖行归约、掩码、非 2 次幂维度、fp16/fp32 累加、多维布局、量化反量化与分块 online-softmax 注意力。</p>
-    <p><b>2. 数值对不对？</b> 逐元素对照 PyTorch 参考实现，21 组全部通过；最大绝对误差 ≤ 9.54e-7（fp32），FlashAttention ≤ 3.58e-7。</p>
-    <p><b>3. 知不知道快在哪？</b> 按 memory-bound 模型估算并实测有效带宽；CPU 侧用 C++17+OpenMP 写了同语义对照 kernel，GPU 侧基准脚本已就绪。</p>
+    <p><b>2. 数值对不对？</b> 逐元素对照 PyTorch 参考实现，真 GPU 编译后 21 组全部通过；最大绝对误差 ≤ 9.54e-7（fp32），FlashAttention ≤ 9.54e-7。</p>
+    <p><b>3. 知不知道快在哪？</b> 按 memory-bound 模型估算并实测有效带宽；RTX 5060 Laptop 上 7 算子实测 max 9.51× vs PyTorch eager，有效带宽稳定 ~252–269 GB/s。</p>
   </div>
 
   <div class="card orange">
     <h4>诚实边界（先说清）</h4>
-    <p class="note">本人无企业 GPU 算子研发经历；本作品集是个人自拟的公开练习项目，<b>未虚构任何年限、公司项目或 GPU 跑分</b>。本机无 NVIDIA GPU，正确性用 Triton 官方解释器模式（TRITON_INTERPRET=1）在 CPU 验证；GPU 基准脚本已就绪但未运行，数据留空并明确标注。</p>
+    <p class="note">本人无企业 GPU 算子研发经历；本作品集是个人自拟的公开练习项目，<b>未虚构任何年限、公司项目或 GPU 跑分</b>。全部 GPU 数据来自本人笔记本 NVIDIA RTX 5060 Laptop 8GB 真机（CUDA 12.8 / PyTorch 2.11 / Triton 3.9），原始 JSON 与复跑脚本均在公开仓库。</p>
   </div>
 
   <div class="foot"><span>张鸿鑫 · Triton 算子作品集 · 2026-12</span><span>1 / 4</span></div>
@@ -131,12 +131,12 @@
 
   <h3>FlashAttention-2 核心循环（Triton，在线 softmax）</h3>
 <pre><span class="k">for</span> start_n <span class="k">in</span> range(0, hi, BLOCK_N):          <span class="c"># 分块遍历 K/V，不落 T×T 矩阵</span>
-    qk = tl.dot(q, tl.trans(k)) * sm_scale
+    qk = tl.dot(q, tl.trans(k), input_precision="ieee") * sm_scale
     qk = tl.where(offs_m[:, None] &gt;= n_idx[None, :], qk, -float("inf"))  <span class="c"># causal</span>
     m_new = tl.maximum(m_i, tl.max(qk, axis=1))
     alpha = tl.exp(m_i - m_new);  p = tl.exp(qk - m_new[:, None])
     l_i = l_i * alpha + tl.sum(p, axis=1)
-    acc = acc * alpha[:, None] + tl.dot(p.to(v.dtype), v)
+    acc = acc * alpha[:, None] + tl.dot(p.to(v.dtype), v, input_precision="ieee")
 o = acc / l_i[:, None]</pre>
 
   <div class="foot"><span>张鸿鑫 · Triton 算子作品集 · 2026-12</span><span>2 / 4</span></div>
@@ -144,44 +144,40 @@ o = acc / l_i[:, None]</pre>
 
 <!-- ================= Page 3 ================= -->
 <section class="page compact">
-  <h2><b>02</b> 数值对齐结果（实测）</h2>
-  <p class="note">运行：<span class="mono">TRITON_INTERPRET=1 python3 tests/test_correctness.py</span> · Triton 3.9.0 / PyTorch 2.15.0+cpu · 4 vCPU · 2026-12-22</p>
+  <h2><b>02</b> 数值对齐结果（真 GPU 实测）</h2>
+  <p class="note">运行：<span class="mono">.venv/Scripts/python tests/test_correctness.py</span> · NVIDIA RTX 5060 Laptop GPU / Triton 3.9.0 / PyTorch 2.11.0+cu128 / 2026-12-22</p>
   <table>
     <tr><th>算子</th><th>形状 / dtype</th><th>最大绝对误差</th><th>最大相对误差</th><th>结果</th></tr>
     <tr><td>RMSNorm</td><td>(1,128)(4,512)(3,4096) fp32</td><td>0</td><td>0</td><td><span class="tag g">PASS</span></td></tr>
-    <tr><td>RMSNorm</td><td>(7,1536) fp32 + (4,1024) fp16</td><td>≤ 9.54e-7</td><td>≤ 9.10e-8</td><td><span class="tag g">PASS</span></td></tr>
-    <tr><td>Softmax</td><td>(1,128)(5,1024)(3,4096) fp32 + logits×50</td><td>≤ 1.19e-7</td><td>≤ 1.22e-7</td><td><span class="tag g">PASS</span></td></tr>
-    <tr><td>RoPE</td><td>[32,4,64] / [2,16,4,64] / [16,2,96] fp32</td><td>0</td><td>0</td><td><span class="tag g">PASS</span></td></tr>
-    <tr><td>SwiGLU</td><td>(16,64) (33,1000) fp32</td><td>≤ 9.54e-7</td><td>≤ 1.16e-7</td><td><span class="tag g">PASS</span></td></tr>
-    <tr><td>Fused Add+RMSNorm</td><td>(4,512) (7,1536) fp32</td><td>≤ 9.54e-7</td><td>≤ 1.30e-7</td><td><span class="tag g">PASS</span></td></tr>
+    <tr><td>RMSNorm</td><td>(7,1536) fp32 + (4,1024) fp16</td><td>≤ 9.54e-7</td><td>≤ 1.31e-7</td><td><span class="tag g">PASS</span></td></tr>
+    <tr><td>Softmax</td><td>(1,128)(5,1024)(3,4096) fp32 + logits×50</td><td>≤ 5.96e-8</td><td>≤ 1.05e-7</td><td><span class="tag g">PASS</span></td></tr>
+    <tr><td>RoPE</td><td>[32,4,64] / [2,16,4,64] / [16,2,96] fp32</td><td>≤ 2.38e-7</td><td>≤ 6.46e-8</td><td><span class="tag g">PASS</span></td></tr>
+    <tr><td>SwiGLU</td><td>(16,64) (33,1000) fp32</td><td>≤ 9.54e-7</td><td>≤ 1.76e-7</td><td><span class="tag g">PASS</span></td></tr>
+    <tr><td>Fused Add+RMSNorm</td><td>(4,512) (7,1536) fp32</td><td>≤ 9.54e-7</td><td>≤ 1.31e-7</td><td><span class="tag g">PASS</span></td></tr>
     <tr><td>INT8 Dequant</td><td>(4,512)(5,1536) int8→fp16 per-token</td><td>0</td><td>0</td><td><span class="tag g">PASS</span></td></tr>
-    <tr><td>FlashAttention-2</td><td>[1,2,48,32] causal / [1,2,32,32] non-causal / [2,1,20,16] fp32</td><td>≤ 3.58e-7</td><td>≤ 3.82e-7</td><td><span class="tag g">PASS</span></td></tr>
+    <tr><td>FlashAttention-2</td><td>[1,2,48,32] causal / [1,2,32,32] non-causal / [2,1,20,16] fp32</td><td>≤ 9.54e-7</td><td>≤ 6.74e-7</td><td><span class="tag g">PASS</span></td></tr>
   </table>
-  <p class="note">容差：fp32 atol=1e-5 / rtol=1e-4；fp16 RMSNorm atol=rtol=3e-3；INT8 对齐 FP16 精确一致。合计 21/21 全部通过。</p>
+  <p class="note">容差：fp32 atol=1e-5 / rtol=1e-4；fp16 RMSNorm atol=rtol=3e-3；INT8 对齐 FP16 精确一致。合计 21/21 全部通过。真机排障：FlashAttention 的 fp32 <span class="mono">tl.dot</span> 默认 TF32 时误差 1.8e-3，显式 <span class="mono">input_precision="ieee"</span> 后降到 ≤ 9.54e-7。</p>
 
-  <h2 style="margin-top:5mm"><b>03</b> 性能分析：CPU 对照实测与 GPU 脚本</h2>
-  <img class="chart" src="../results/bench_cpu.png" alt="CPU benchmark chart">
-
+  <h2 style="margin-top:4mm"><b>03</b> GPU 性能实测：RTX 5060 Laptop 8GB / fp16</h2>
   <table>
-    <tr><th>算子</th><th>字节/元素（理想）</th><th>C++ OpenMP 中位耗时</th><th>有效带宽</th><th>同机 PyTorch CPU eager</th></tr>
-    <tr><td>RMSNorm</td><td>8 B（读 4 + 写 4）</td><td>5.58 ms</td><td><b>24.1 GB/s</b></td><td>250.1 ms</td></tr>
-    <tr><td>Softmax</td><td>8 B（读 4 + 写 4）</td><td>22.10 ms</td><td>6.1 GB/s</td><td>80.3 ms</td></tr>
-    <tr><td>SwiGLU</td><td>12 B（读 8 + 写 4）</td><td>19.15 ms</td><td>10.5 GB/s</td><td>168.2 ms</td></tr>
+    <tr><th>算子</th><th>形状</th><th>Triton</th><th>PyTorch eager</th><th>加速比</th><th>有效带宽 / 算力</th></tr>
+    <tr><td>RMSNorm</td><td>4096×4096</td><td>0.2499 ms</td><td>0.2632 ms</td><td>1.05×</td><td>268.6 GB/s</td></tr>
+    <tr><td>RMSNorm</td><td>8192×4096</td><td>0.5118 ms</td><td>0.4376 ms</td><td>0.86×</td><td>262.3 GB/s</td></tr>
+    <tr><td>Softmax</td><td>4096×4096</td><td>0.2569 ms</td><td>1.2844 ms</td><td>5.00×</td><td>261.2 GB/s</td></tr>
+    <tr><td>Softmax</td><td>4096×8192</td><td>0.5131 ms</td><td>2.0806 ms</td><td>4.06×</td><td>261.6 GB/s</td></tr>
+    <tr><td>RoPE</td><td>2048×32×128</td><td>0.2220 ms</td><td>1.3925 ms</td><td>6.27×</td><td>151.1 GB/s</td></tr>
+    <tr><td>SwiGLU</td><td>8192×14336</td><td>2.6322 ms</td><td>14.3844 ms</td><td>5.46×</td><td>267.7 GB/s</td></tr>
+    <tr><td>Fused Add+RMSNorm</td><td>4096×4096</td><td>0.3835 ms</td><td>3.6452 ms</td><td><b>9.51×</b></td><td>262.5 GB/s</td></tr>
+    <tr><td>Fused Add+RMSNorm</td><td>8192×4096</td><td>0.7579 ms</td><td>5.9921 ms</td><td>7.91×</td><td>265.7 GB/s</td></tr>
+    <tr><td>INT8→FP16 Dequant</td><td>4096×4096</td><td>0.1998 ms</td><td>1.2470 ms</td><td>6.24×</td><td>251.9 GB/s</td></tr>
+    <tr><td>INT8→FP16 Dequant</td><td>8192×4096</td><td>0.3976 ms</td><td>2.4814 ms</td><td>6.24×</td><td>253.2 GB/s</td></tr>
+    <tr><td>FlashAttention-2 fwd (causal)</td><td>1×32×2048×128</td><td>1.5539 ms</td><td>2.7470 ms</td><td>1.77×</td><td>22.1 TFLOPS</td></tr>
   </table>
-  <p class="note">形状 4096×4096 fp32（16.7M 元素）；g++ -O3 -march=native -fopenmp，OMP_NUM_THREADS=4；warmup 3 次、15 次取中位数。该容器内 PyTorch MKL 实现异常偏慢（约 0.5–1.7 GB/s），仅作同机参考，不用于推断一般 PyTorch 性能。</p>
+  <p class="note">warmup 25 / rep 100（FlashAttention 10 / 50）；原始数据 <span class="mono">results/gpu_bench.json</span>。内存受限算子有效带宽 ~252–269 GB/s；RMSNorm 8192×4096 组 Triton 0.86× 略慢于 PyTorch，如实保留；FlashAttention 为手写基础分块版（BM=BN=64，未 autotune），1.77× 相对 PyTorch SDPA，仍有调优空间。</p>
+  <p class="note" style="margin-top:1.5mm"><b>CPU 对照（4 vCPU，4096×4096 fp32）</b>：C++17+OpenMP RMSNorm 5.58 ms / 24.1 GB/s、Softmax 22.10 ms / 6.1 GB/s、SwiGLU 19.15 ms / 10.5 GB/s；数据 <span class="mono">results/cpp_cpu_bench.json</span>、图表 <span class="mono">results/bench_cpu.png</span>。</p>
 
-  <div class="two">
-    <div class="card blue">
-      <h4>Roofline 判断</h4>
-      <p class="note">算术强度 &lt;1 FLOP/B，全是 memory-bound：RMSNorm 单读单写；Softmax 受 exp 吞吐限制；SwiGLU 融合少 8B/元素 流量。</p>
-    </div>
-    <div class="card blue">
-      <h4>GPU 基准（脚本就绪，未跑）</h4>
-      <p class="note"><span class="mono">bench_gpu.py</span> 覆盖 7 算子 fp16 基准 + <span class="mono">colab_gpu_bench.ipynb</span> T4 一键跑；do_bench 对照 PyTorch eager，输出 GB/s 与 TFLOPS 到 <span class="mono">results/gpu_bench.json</span>（本机无卡未跑）。</p>
-    </div>
-  </div>
-
-  <div class="foot"><span>张鸿鑫 · Triton 算子作品集 · 2026-12</span><span>3 / 4</span></div>
+<div class="foot"><span>张鸿鑫 · Triton 算子作品集 · 2026-12</span><span>3 / 4</span></div>
 </section>
 
 <!-- ================= Page 4 ================= -->
@@ -192,10 +188,11 @@ o = acc / l_i[:, None]</pre>
       <h3>一条命令复跑</h3>
 <pre>git clone https://github.com/1ouxilisi/triton-operator-portfolio
 cd triton-operator-portfolio
-pip install torch triton
+pip install torch --index-url https://download.pytorch.org/whl/cu128
+pip install triton-windows==3.9.0.post30 numpy   <span class="c"># Windows；Linux 装 triton</span>
 
-<span class="c"># 1) 数值对齐（无 GPU 用解释器模式）</span>
-TRITON_INTERPRET=1 python3 tests/test_correctness.py
+<span class="c"># 1) 数值对齐（真 GPU 编译；无 GPU 时设 TRITON_INTERPRET=1）</span>
+python tests/test_correctness.py
 <span class="c"># -> 21/21 passed，写 results/correctness.json</span>
 
 <span class="c"># 2) CPU 对照基准</span>
@@ -204,33 +201,34 @@ g++ -O3 -march=native -fopenmp -std=c++17 \
 OMP_NUM_THREADS=4 bench/cpu_kernels results/cpp_cpu_bench.json
 python3 bench/bench_torch_cpu.py
 
-<span class="c"># 3) GPU 基准（需 NVIDIA GPU；或用 Colab notebook）</span>
-python3 bench/bench_gpu.py</pre>
+<span class="c"># 3) GPU 基准（RTX 5060 Laptop 实测 ~1 分钟）</span>
+python bench/bench_gpu.py
+<span class="c"># -> results/gpu_bench.json（7 算子耗时/加速比/GB/s/TFLOPS）</span></pre>
     </div>
     <div>
       <h3>仓库清单</h3>
       <div class="kv"><div class="k">kernels/</div><div>Triton 算子源码（7 个 kernel + wrapper）</div></div>
       <div class="kv"><div class="k">tests/</div><div>数值对齐测试（21 用例）</div></div>
       <div class="kv"><div class="k">bench/</div><div>CPU C++/OpenMP 对照、GPU 基准脚本、Colab T4 notebook</div></div>
-      <div class="kv"><div class="k">results/</div><div>correctness.json、cpp/torch CPU 基准 JSON、图表</div></div>
+      <div class="kv"><div class="k">results/</div><div>correctness.json、gpu_bench.json、CPU 基准 JSON 与图表</div></div>
       <div class="kv"><div class="k">docs/</div><div>本作品集 PDF 与 HTML 源</div></div>
       <h3>运行环境</h3>
-      <p class="note">Triton 3.9.0 · PyTorch 2.15.0+cpu · Python 3.12 · g++ 11.4 · 4 vCPU AMD EPYC 9Y24 虚机，无 GPU。</p>
+      <p class="note">GPU 实测：NVIDIA RTX 5060 Laptop 8GB · Triton 3.9.0 · PyTorch 2.11.0+cu128 · Python 3.13 · Windows。<br>CPU 对照：Triton 3.9.0 · PyTorch 2.15.0+cpu · g++ 11.4 · 4 vCPU AMD EPYC 9Y24 虚机。</p>
     </div>
   </div>
 
   <h3>我已核验 &amp; 未核验</h3>
   <table>
     <tr><th style="width:28%">项目</th><th>状态</th></tr>
-    <tr><td>7 个 Triton kernel 数值正确性</td><td><span class="tag g">已核验</span> 21/21 通过；原始误差记录在 results/correctness.json</td></tr>
+    <tr><td>7 个 Triton kernel 数值正确性</td><td><span class="tag g">已核验</span> 真 GPU 编译 21/21 通过；误差记录 results/correctness.json</td></tr>
     <tr><td>CPU OpenMP 对照性能</td><td><span class="tag g">已实测</span> 4 vCPU 实测 24.1 / 6.1 / 10.5 GB/s；原始数据在 results/cpp_cpu_bench.json</td></tr>
-    <tr><td>GPU 上的 Triton 实测性能</td><td><span class="tag o">未跑</span> 本机无 GPU；bench_gpu.py 已就绪，结果待补</td></tr>
+    <tr><td>GPU 上的 Triton 实测性能</td><td><span class="tag g">已实测</span> RTX 5060 Laptop 8GB：7 算子，最高 9.51×，带宽 251.9–268.6 GB/s，FlashAttention 22.1 TFLOPS；数据 results/gpu_bench.json</td></tr>
     <tr><td>企业级算子项目 / 从业年限</td><td><span class="tag o">不适用</span> 本人无企业 GPU 算子研发经历，不宣称相关年限</td></tr>
   </table>
 
   <h3>下一步计划</h3>
   <ul>
-    <li>在 GPU（T4 / A100 或 Colab T4）上运行 <span class="mono">bench_gpu.py</span>，补上真实 GPU 耗时、带宽与 TFLOPS 数据；</li>
+    <li>已在 RTX 5060 Laptop 上完成真实 GPU 实测；下一步优化 FlashAttention 分块与流水、补 autotune 消融；</li>
     <li>增加 FlashAttention 反向、KV Cache PagedAttention 等更复杂 kernel；</li>
     <li>为每个 kernel 写 Triton autotune 配置（BLOCK / num_warps / num_stages）并做消融对比。</li>
   </ul>

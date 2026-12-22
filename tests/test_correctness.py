@@ -69,6 +69,8 @@ def torch_rope(x, cos, sin):
 
 def main():
     t0 = time.time()
+    if _has_cuda:
+        torch.set_default_device("cuda")
     # ---- RMSNorm
     for shape in [(1, 128), (4, 512), (7, 1536), (3, 4096)]:
         x = torch.randn(*shape)

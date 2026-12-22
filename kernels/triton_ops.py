@@ -213,7 +213,7 @@ def _flash_attn_fwd_kernel(
         v_ptrs = V + bh * stride_vh + n_idx[:, None] * stride_vn + offs_d[None, :] * stride_vk
         k = tl.load(k_ptrs, mask=(n_idx[:, None] < seq_len), other=0.0)
         v = tl.load(v_ptrs, mask=(n_idx[:, None] < seq_len), other=0.0)
-        qk = tl.dot(q, tl.trans(k)) * sm_scale
+        qk = tl.dot(q, tl.trans(k), input_precision="ieee") * sm_scale
         qk = tl.where(n_idx[None, :] < seq_len, qk, -float("inf"))
         if CAUSAL:
             qk = tl.where(offs_m[:, None] >= n_idx[None, :], qk, -float("inf"))
@@ -223,7 +223,7 @@ def _flash_attn_fwd_kernel(
         alpha = tl.exp(m_i - m_new)
         p = tl.exp(qk - m_new[:, None])
         l_i = l_i * alpha + tl.sum(p, axis=1)
-        acc = acc * alpha[:, None] + tl.dot(p.to(v.dtype), v)
+        acc = acc * alpha[:, None] + tl.dot(p.to(v.dtype), v, input_precision="ieee")
         m_i = m_new
     o = acc / l_i[:, None]
     o_ptrs = O + bh * stride_oh + offs_m[:, None] * stride_om + offs_d[None, :] * stride_ok
